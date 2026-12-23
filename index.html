@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>金光穿洞 · 三维科普演示</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0a1020; color:#eee; font-family:"Microsoft YaHei","PingFang SC",sans-serif; overflow:hidden; }
+  #cv { position:absolute; inset:0; }
+  #title { position:absolute; top:18px; left:22px; z-index:10; pointer-events:none; }
+  #title h1 { font-size:21px; color:#ffd08a; letter-spacing:2px; font-weight:600; }
+  #title p { font-size:12px; color:#9fb3c8; margin-top:5px; }
+  #panel { position:absolute; top:18px; right:18px; width:300px; z-index:10;
+           background:rgba(10,18,35,.86); border:1px solid rgba(255,208,138,.28);
+           border-radius:10px; padding:16px 16px 14px; backdrop-filter:blur(8px); }
+  #panel h2 { font-size:13px; color:#ffd08a; margin-bottom:12px; font-weight:600; letter-spacing:1px; }
+  .row { margin-bottom:13px; }
+  .row label { display:flex; justify-content:space-between; font-size:12px; color:#b9c6d6; margin-bottom:5px; }
+  .row label b { color:#ffd08a; font-weight:600; }
+  input[type=range] { width:100%; accent-color:#ffb454; cursor:pointer; }
+  .btn { display:inline-block; width:100%; padding:7px; text-align:center; font-size:12px; cursor:pointer;
+         color:#0a1020; background:#ffc879; border:none; border-radius:6px; font-weight:600; }
+  .btn:hover { background:#ffd99c; }
+  #info { margin-top:12px; padding-top:10px; border-top:1px solid rgba(255,255,255,.12); font-size:12px; line-height:1.9; color:#b9c6d6; }
+  #info span { color:#ffd08a; font-weight:600; }
+  #bar { height:5px; background:rgba(255,255,255,.12); border-radius:3px; margin-top:8px; overflow:hidden; }
+  #barIn { height:100%; width:0%; background:linear-gradient(90deg,#ff9a4d,#ffe6a0); transition:width .12s; }
+  #verdict { margin-top:9px; padding:7px 9px; border-radius:6px; font-size:12px; text-align:center; font-weight:600; }
+  .good { background:rgba(255,180,84,.22); color:#ffd08a; border:1px solid rgba(255,180,84,.55); }
+  .mid  { background:rgba(160,190,220,.15); color:#b9c6d6; border:1px solid rgba(160,190,220,.35); }
+  .bad  { background:rgba(120,140,170,.1); color:#8899ad; border:1px solid rgba(120,140,170,.3); }
+  #foot { position:absolute; bottom:14px; left:22px; z-index:10; font-size:11px; color:#7d8fa6; max-width:600px; line-height:1.7; pointer-events:none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="title">
+  <h1>金光穿洞 · 三维科普演示</h1>
+  <p>颐和园十七孔桥 · 拖动日期与时间，观察落日如何照亮桥洞内壁</p>
+</div>
+<div id="panel">
+  <h2>观测控制</h2>
+  <div class="row">
+    <label>日期 <b id="dateVal">12月21日</b></label>
+    <input type="range" id="date" min="1" max="31" value="21" step="1">
+  </div>
+  <div class="row">
+    <label>北京时间 <b id="timeVal">16:20</b></label>
+    <input type="range" id="time" min="900" max="1080" value="980" step="5">
+  </div>
+  <button class="btn" id="play">▶ 播放日落过程</button>
+  <div id="info">
+    太阳方位角 <span id="az">—</span>°　高度角 <span id="alt">—</span>°<br>
+    桥洞轴线（西南向）<span id="bridgeAz">225</span>°<br>
+    方位夹角 <span id="diff">—</span>°　照亮程度 <span id="pct">—</span>%
+    <div id="bar"><div id="barIn"></div></div>
+  </div>
+  <div id="verdict" class="bad">—</div>
+</div>
+<div id="foot">
+  桥形按十六孔桥立面近似重建（中间孔最大、向两端递减，桥面微拱，17孔、长150m、宽8m、洞高约7m），非实测数据。<br>
+  太阳位置按颐和园经纬度（39.99°N, 116.28°E）真实计算；桥为西北—东南走向，桥洞轴线西南向约225°，观景点在桥西北侧。<br>
+  鼠标左键拖动旋转视角，滚轮缩放。
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="lib/OrbitControls.js"></script>
+<script>
+// ===== 太阳位置算法（简化 NOAA，输入北京时间） =====
+function sunPos(day, minutes) {
+  const lat = 39.99, lon = 116.28, tz = 8;
+  const utcMs = Date.UTC(2024, 11, day, 0, 0) + (minutes - tz*60)*60000;
+  const jd = utcMs/86400000 + 2440587.5;
+  const n = jd - 2451545.0;
+  const rad = Math.PI/180;
+  const L = (280.460 + 0.9856474*n) % 360;
+  const g = (357.528 + 0.9856003*n) % 360 * rad;
+  const lambda = (L + 1.915*Math.sin(g) + 0.020*Math.sin(2*g)) * rad;
+  const eps = (23.439 - 0.0000004*n) * rad;
+  const alpha = Math.atan2(Math.cos(eps)*Math.sin(lambda), Math.cos(lambda));
+  const delta = Math.asin(Math.sin(eps)*Math.sin(lambda));
+  const gmst = (18.697374558 + 24.06570982441908*n) % 24;
+  const lst = gmst + lon/15;
+  const H = lst*15*rad - alpha;
+  const latR = lat*rad;
+  const alt = Math.asin(Math.sin(latR)*Math.sin(delta) + Math.cos(latR)*Math.cos(delta)*Math.cos(H));
+  const az  = Math.atan2(Math.sin(H), Math.cos(H)*Math.sin(latR) - Math.tan(delta)*Math.cos(latR));
+  return { alt: alt/rad, az: (az/rad + 180 + 360)%360 };
+}
+const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+
+// ===== 场景 =====
+const canvas = document.getElementById('cv');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a2a48);
+scene.fog = new THREE.Fog(0x1a2a48, 180, 520);
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth/innerHeight, 0.1, 1200);
+camera.position.set(-88, 24, -82);
+const ctrl = new THREE.OrbitControls(camera, renderer.domElement);
+ctrl.target.set(0, 4, 0);
+ctrl.enableDamping = true;
+ctrl.maxPolarAngle = Math.PI/2 - 0.02;
+ctrl.minDistance = 40;
+ctrl.maxDistance = 380;
+
+const hemi = new THREE.HemisphereLight(0x8fa8c8, 0x1a2030, 0.5);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffd9a0, 2.4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.left=-130; sun.shadow.camera.right=130;
+sun.shadow.camera.top=130; sun.shadow.camera.bottom=-130;
+sun.shadow.camera.near=1; sun.shadow.camera.far=500;
+scene.add(sun); scene.add(sun.target);
+
+const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(5.2,24,16),
+  new THREE.MeshBasicMaterial({color:0xfff0c0}));
+scene.add(sunDisc);
+const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map:(function(){const c=document.createElement('canvas');c.width=c.height=128;
+    const g=c.getContext('2d').createRadialGradient(64,64,3,64,64,64);
+    g.addColorStop(0,'rgba(255,225,160,.95)');g.addColorStop(1,'rgba(255,190,110,0)');
+    const x=c.getContext('2d');x.fillStyle=g;x.fillRect(0,0,128,128);
+    return new THREE.CanvasTexture(c);})(),
+  transparent:true, blending:THREE.AdditiveBlending, depthWrite:false}));
+glow.scale.set(46,46,1);
+scene.add(glow);
+
+// ===== 十七孔桥（近似立面重建） =====
+const bridgeGroup = new THREE.Group();
+scene.add(bridgeGroup);
+
+const N=17, mid=8, pier=2.2, spring=2.6, depth=8;
+const span = i => 8.6 - 3.4*Math.abs(i-mid)/mid;   // 中间孔最大，向两端递减
+const spanSum=Array.from({length:N},(_,i)=>span(i)).reduce((a,b)=>a+b,0);
+const half=0.5*(spanSum+(N+1)*pier);
+const cxList=[]; let cur=-half;
+for(let i=0;i<N;i++){ const w=span(i); cxList.push(cur+pier+w/2); cur+=pier+w; }
+// 桥洞半圆朝上的内壁衬里几何已按 rotateX(π/2) → rotateZ(π/2) 验证
+const total=half;   // 半长（桥体从 -total 到 +total，对称）
+
+const deckY = x => {
+  const t = clamp(Math.abs(x)/total,0,1);
+  return 10.4 - 3.8*t*t;   // 桥面拱起更明显：中间10.4，两端6.6
+};
+
+// 桥体：外轮廓逆时针，17个半圆拱洞（顺时针挖孔）
+const shape = new THREE.Shape();
+shape.moveTo(-total, 0);
+shape.lineTo(total, 0);
+for(let k=40;k>=0;k--){ const x=-total+2*total*k/40; shape.lineTo(x, deckY(x)); }
+shape.closePath();
+cxList.forEach((cx,i)=>{
+  const r=span(i)/2, h=new THREE.Path();
+  h.moveTo(cx-r,0);
+  h.lineTo(cx-r,spring);
+  h.absarc(cx,spring,r,Math.PI,0,true);
+  h.lineTo(cx+r,0);
+  h.closePath();
+  shape.holes.push(h);
+});
+const geo = new THREE.ExtrudeGeometry(shape,{depth:depth,bevelEnabled:false,curveSegments:24});
+geo.translate(0,0,-depth/2);
+// 程序化砌石纹理：沿拱圈(u=canvas x)对称亮度——拱脚近水面亮、拱顶暗
+// 竖向石缝沿桥宽方向延伸，对应参考图中一层层水平砌缝
+function makeWallTex(){
+  const c=document.createElement('canvas'); c.width=256; c.height=128;
+  const x=c.getContext('2d');
+  const gr=x.createLinearGradient(0,0,256,0);
+  [[0,'#eaeaea'],[0.12,'#e6e6e6'],[0.26,'#dedede'],[0.38,'#d4d4d4'],
+   [0.5,'#c8c8c8'],[0.62,'#d4d4d4'],[0.74,'#dedede'],[0.88,'#e6e6e6'],[1,'#eaeaea']]
+    .forEach(([p,col])=>gr.addColorStop(p,col));
+  x.fillStyle=gr; x.fillRect(0,0,256,128);
+  x.strokeStyle='rgba(45,45,45,.32)'; x.lineWidth=1.4;
+  for(let px=10;px<256;px+=24){ x.beginPath(); x.moveTo(px,0); x.lineTo(px,128); x.stroke(); }
+  x.strokeStyle='rgba(45,45,45,.2)'; x.lineWidth=1;
+  for(let row=0;row<4;row++){ const yy=row*32+16;
+    for(let px=10+(row%2)*12;px<256;px+=24){
+      x.beginPath(); x.moveTo(px-5,yy); x.lineTo(px+5,yy); x.stroke(); } }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  return t;
+}
+const stone = new THREE.MeshStandardMaterial({color:0x7d8b94, roughness:0.95, metalness:0.02});
+const bridge = new THREE.Mesh(geo, stone);
+bridge.castShadow=true; bridge.receiveShadow=true;
+bridgeGroup.add(bridge);
+
+// 洞内壁金黄色衬里（正常混合+关闭色调映射，确保呈现正金黄而非叠加发白）
+// 穿洞体积光仅作淡金氛围，不抢洞壁主色
+const GOLD = 0xf0a000;   // 取自参考图第三主色，比上一档更暖更橙
+const innerMat = new THREE.MeshBasicMaterial({color:GOLD, map:makeWallTex(), transparent:true, opacity:0,
+  side:THREE.DoubleSide, depthWrite:false, toneMapped:false});
+const beamMat = new THREE.MeshBasicMaterial({color:0xffe4a0, transparent:true, opacity:0,
+  blending:THREE.AdditiveBlending, depthWrite:false, toneMapped:false});
+cxList.forEach((cx,i)=>{
+  const r=span(i)/2;
+  const ig=new THREE.CylinderGeometry(r*0.965,r*0.965,depth*0.98,24,1,true,0,Math.PI);
+  ig.rotateX(Math.PI/2); ig.rotateZ(Math.PI/2);   // 轴沿桥宽(Z)，半圆朝上
+  const inner=new THREE.Mesh(ig,innerMat);
+  inner.position.set(cx,spring,0);
+  bridgeGroup.add(inner);
+  const beam=new THREE.Mesh(new THREE.BoxGeometry(span(i)*0.72,r*0.82,depth*1.04),beamMat);
+  beam.position.set(cx,spring+r*0.42,0);
+  bridgeGroup.add(beam);
+});
+
+// 桥墩迎水分水尖（局部西南侧 -Z），三角棱柱
+const cutGeo=new THREE.CylinderGeometry(0.1, span(0)/2*0.78, 2.4, 3);
+cutGeo.rotateX(Math.PI/2); cutGeo.rotateY(Math.PI/6);
+cxList.forEach((cx,i)=>{
+  if(i===N-1) return;   // 末墩在桥体端外
+  const px=(cx+cxList[i+1])/2;
+  const cut=new THREE.Mesh(cutGeo, stone);
+  cut.position.set(px, 1.15, -depth/2-0.35);
+  cut.castShadow=true; bridgeGroup.add(cut);
+});
+
+// 望柱、栏板（沿桥面两侧，青灰石色）
+const railMat=new THREE.MeshStandardMaterial({color:0x8b98a0,roughness:0.9});
+const postGeo=new THREE.BoxGeometry(0.38,1.15,0.38);
+const capGeo=new THREE.SphereGeometry(0.26,8,6);
+const panelGeo=new THREE.BoxGeometry(2.0,0.55,0.16);
+const step=2.4;
+for(let x=-total+0.6;x<=total-0.6;x+=step){
+  const y=deckY(x);
+  [-depth/2+0.55, depth/2-0.55].forEach(z=>{
+    const p=new THREE.Mesh(postGeo,railMat); p.position.set(x,y+0.58,z);
+    p.castShadow=true; bridgeGroup.add(p);
+    const c=new THREE.Mesh(capGeo,railMat); c.position.set(x,y+1.26,z);
+    bridgeGroup.add(c);
+  });
+  if(x+step<total){
+    [-depth/2+0.55, depth/2-0.55].forEach(z=>{
+      const b=new THREE.Mesh(panelGeo,railMat); b.position.set(x+step/2,y+0.34,z);
+      bridgeGroup.add(b);
+    });
+  }
+}
+
+// 桥面游客剪影（深色小人，沿桥面散列）
+const crowdMat=new THREE.MeshStandardMaterial({color:0x2a3038,roughness:1});
+const bodyGeo=new THREE.CylinderGeometry(0.16,0.2,0.85,6);
+const headGeo=new THREE.SphereGeometry(0.14,7,5);
+for(let x=-total+3;x<total-3;x+=2.1){
+  const y=deckY(x)+0.42;
+  const z=-depth/2+1.2+Math.abs(Math.sin(x*1.7))*(depth-2.4);
+  const b=new THREE.Mesh(bodyGeo,crowdMat); b.position.set(x,y,z); bridgeGroup.add(b);
+  const hd=new THREE.Mesh(headGeo,crowdMat); hd.position.set(x,y+0.55,z); bridgeGroup.add(hd);
+}
+
+// 桥西北侧湖面金光反射带（局部 -Z 侧，随桥一起旋转）
+// 湖面金色波光：成排的水平光带，边界清晰，模拟参考图粼粼金光
+const reflectMat=new THREE.MeshBasicMaterial({color:0xffc45c,transparent:true,opacity:0,
+  blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
+const reflect=new THREE.Group();
+for(let row=0;row<7;row++){
+  const z=-depth/2-2-row*3.0;
+  const count=7+Math.floor(Math.random()*2);
+  for(let j=0;j<count;j++){
+    const w=total*(0.13+Math.random()*0.10);
+    const h=0.36+Math.random()*0.22;
+    const band=new THREE.Mesh(new THREE.PlaneGeometry(w,h),reflectMat);
+    band.rotation.x=-Math.PI/2;
+    const x=((j+0.5)/count-0.5)*total*1.65+(Math.random()-0.5)*total*0.06;
+    band.position.set(x,-0.13+Math.random()*0.015,z+(Math.random()-0.5)*0.5);
+    reflect.add(band);
+  }
+}
+bridgeGroup.add(reflect);
+
+// 桥走向：西北—东南（西端偏北、东端偏南）→ 桥洞轴线西南向225°
+const bridgeAz=225;
+bridgeGroup.rotation.y=(90-315)*Math.PI/180;
+document.getElementById('bridgeAz').textContent=bridgeAz;
+
+// 水面
+const water=new THREE.Mesh(new THREE.PlaneGeometry(900,900),
+  new THREE.MeshStandardMaterial({color:0x1c3450,roughness:0.26,metalness:0.55,transparent:true,opacity:0.94}));
+water.rotation.x=-Math.PI/2; water.position.y=-0.3; water.receiveShadow=true;
+scene.add(water);
+
+// ===== 交互 =====
+const $=id=>document.getElementById(id);
+let playing=false, playT=0;
+
+function update(){
+  const day=+$('date').value, min=+$('time').value;
+  const s=sunPos(day,min);
+  $('dateVal').textContent='12月'+day+'日';
+  $('timeVal').textContent=String(Math.floor(min/60)).padStart(2,'0')+':'+String(min%60).padStart(2,'0');
+  $('az').textContent=s.az.toFixed(1);
+  $('alt').textContent=s.alt.toFixed(1);
+
+  const diff=Math.abs(((s.az-bridgeAz+540)%360)-180);
+  $('diff').textContent=diff.toFixed(1);
+
+  // 金光强度：方位夹角 + 低太阳高度角共同决定
+  // 高度角越低（接近地平线），光线越接近平行湖面，越能照进洞内壁 → 金光越强
+  const f=clamp((32-diff)/26,0,1);
+  const g=s.alt<=0?0:clamp((12-s.alt)/9,0,1);
+  const gold=f*g;
+  $('pct').textContent=Math.round(gold*100);
+  $('barIn').style.width=(gold*100)+'%';
+
+  const v=$('verdict');
+  if(gold>0.7){ v.className='good'; v.textContent='✦ 金光穿洞 · 落日正照亮全部桥洞东侧内壁'; }
+  else if(gold>0.28){ v.className='mid'; v.textContent='桥洞部分内壁被照亮'; }
+  else { v.className='bad'; v.textContent=(s.alt<=0?'太阳已落山 · ':'')+'未对齐 · 光线照不到桥洞内壁'; }
+
+  innerMat.opacity=0.9*gold;
+  beamMat.opacity=0.10*gold;
+  reflectMat.opacity=0.58*gold;
+  // 洞壁颜色固定为正金黄 GOLD，不随强度偏色，避免发橙发白
+
+  const rad=Math.PI/180;
+  const dir=new THREE.Vector3(
+    Math.cos(s.alt*rad)*Math.sin(s.az*rad),
+    Math.sin(s.alt*rad),
+    -Math.cos(s.alt*rad)*Math.cos(s.az*rad));
+  sun.position.copy(dir).multiplyScalar(240);
+  sun.target.position.set(0,0,0);
+  sunDisc.position.copy(dir).multiplyScalar(215);
+  glow.position.copy(dir).multiplyScalar(214);
+  const warm=clamp(1-Math.max(0,s.alt)/22,0,1);
+  sun.color.setRGB(1, 0.62+0.3*warm, 0.38+0.42*warm);
+  sun.intensity=1.5+1.2*warm;
+  hemi.intensity=0.26+0.34*clamp(s.alt/20,0,1);
+  // 黄昏天空：低太阳高度角时偏暖灰蓝，参考图非深蓝夜空
+  const twilight=1-clamp(s.alt/16,0,1);
+  const skyDay=new THREE.Color(0x4a6a8c), skyDusk=new THREE.Color(0x9a7452);
+  const sky=skyDay.lerp(skyDusk, twilight*0.75);
+  scene.background=sky; scene.fog.color=sky;
+  sunDisc.material.color.copy(new THREE.Color(0xffb054).lerp(new THREE.Color(0xfff2d6),1-warm));
+}
+['date','time'].forEach(id=>$(id).addEventListener('input',update));
+$('play').addEventListener('click',()=>{
+  playing=!playing;
+  $('play').textContent=playing?'❚❚ 暂停':'▶ 播放日落过程';
+});
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);
+resize(); update();
+
+let last=performance.now();
+function loop(t){
+  const dt=Math.min(0.05,(t-last)/1000); last=t;
+  if(playing){
+    playT+=dt*38;
+    let m=900+playT;
+    if(m>1080){m=900;playT=0;}
+    $('time').value=Math.round(m/5)*5;
+    update();
+  }
+  ctrl.update(); renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
